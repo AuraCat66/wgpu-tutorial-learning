@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 use winit::{
     dpi,
     event::*,
@@ -7,21 +7,18 @@ use winit::{
     window::{Window, WindowBuilder},
 };
 
-struct State {
-    surface: wgpu::Surface,
+struct State<'a> {
+    surface: wgpu::Surface<'a>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     size: dpi::PhysicalSize<u32>,
-    // The window must be declared after the surface so
-    // it gets dropped after it as the surface contains
-    // unsafe references to the window's resources.
-    window: Window,
+    window: Arc<Window>,
     exiting: bool,
     clear_color: wgpu::Color,
 }
 
-impl State {
+impl<'a> State<'a> {
     async fn new(window: Window) -> Result<Self, Box<dyn Error>> {
         let size = window.inner_size();
 
@@ -30,13 +27,15 @@ impl State {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             dx12_shader_compiler: wgpu::Dx12Compiler::default(),
+            ..Default::default()
         });
 
         // # Safety
         //
         // The surface needs to live as long as the window that created it.
-        // State owns the window so this should be safe.
-        let surface = unsafe { instance.create_surface(&window) }?;
+        // So we make the window a shared pointer and we clone it
+        let window = Arc::new(window);
+        let surface = instance.create_surface(window.clone())?;
 
         let adapter: Result<wgpu::Adapter, String> = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -54,10 +53,10 @@ impl State {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
-                    features: wgpu::Features::empty(),
+                    required_features: wgpu::Features::empty(),
                     // WebGL doesn't support all of wgpu's features, so if
                     // we're building for the web we'll have to disable some.
-                    limits: if cfg!(target_arch = "wasm32") {
+                    required_limits: if cfg!(target_arch = "wasm32") {
                         wgpu::Limits::downlevel_webgl2_defaults()
                     } else {
                         wgpu::Limits::default()
@@ -87,6 +86,7 @@ impl State {
             present_mode: surface_caps.present_modes[0],
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
+            desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
 
@@ -107,8 +107,8 @@ impl State {
         })
     }
 
-    pub fn window(&self) -> &Window {
-        &self.window
+    pub fn window(&self) -> Arc<Window> {
+        self.window.clone()
     }
 
     pub fn resize(&mut self, new_size: dpi::PhysicalSize<u32>) {
@@ -165,6 +165,7 @@ impl State {
             });
 
         {
+            // It'll drop just after this code scope
             let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -172,10 +173,11 @@ impl State {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(self.clear_color),
-                        store: true,
+                        store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: None,
+                ..Default::default()
             });
         }
 
