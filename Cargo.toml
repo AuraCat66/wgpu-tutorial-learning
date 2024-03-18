@@ -8,9 +8,12 @@ edition = "2021"
 [dependencies]
 env_logger = "0.11.3"
 log = "0.4.21"
-wgpu = "0.19.3"
 pollster = "0.3.0"
 
 [dependencies.winit]
 version = "0.29.15"
 features = ["rwh_04", "rwh_05"]
+
+[dependencies.wgpu]
+version = "0.19.3"
+features = ["angle", "metal"]
